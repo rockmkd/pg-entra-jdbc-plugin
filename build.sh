@@ -43,7 +43,7 @@ javac --release 11 \
   -d "$TEST_CLASSES" \
   "$ROOT_DIR/src/test/java/com/rockmkd/pgentra/AzCliAuthPluginTest.java"
 
-java -cp "$PGJDBC_JAR:$JAR_OUT:$TEST_CLASSES" com.rockmkd.pgentra.AzCliAuthPluginTest
+java -Xss256k -cp "$PGJDBC_JAR:$JAR_OUT:$TEST_CLASSES" com.rockmkd.pgentra.AzCliAuthPluginTest
 
 echo ""
 echo "Built successfully: $JAR_OUT ($(wc -c < "$JAR_OUT" | tr -d ' ') bytes)"

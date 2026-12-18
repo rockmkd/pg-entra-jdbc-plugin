@@ -31,6 +31,7 @@ public class AzCliAuthPluginTest {
     testTenantAndResourceArgsPassed();
     testCliFailureProducesClearPSQLException();
     testPgjdbcObjectFactoryInstantiation();
+    testVeryLongJwtTokenDoesNotStackOverflow();
 
     System.out.println("ALL " + passed + " TESTS PASSED");
   }
@@ -261,6 +262,24 @@ public class AzCliAuthPluginTest {
     char[] pwd = plugin.getPassword(AuthenticationRequestType.CLEARTEXT_PASSWORD);
     assertEquals("factory-token", new String(pwd), "ObjectFactory instantiated plugin works");
     pass("testPgjdbcObjectFactoryInstantiation");
+  }
+
+  private static void testVeryLongJwtTokenDoesNotStackOverflow() throws Exception {
+    StringBuilder longJwt = new StringBuilder(20000);
+    for (int i = 0; i < 20000; i++) {
+      longJwt.append((char) ('a' + (i % 26)));
+    }
+    long futureEpoch = (System.currentTimeMillis() / 1000L) + 3600;
+    String json =
+        "{\"accessToken\": \""
+            + longJwt
+            + "\", \"expires_on\": "
+            + futureEpoch
+            + ", \"expiresOn\": \"2099-01-02 03:04:05.000000\"}";
+    AzCliAuthPlugin.CachedToken tok =
+        AzCliAuthPlugin.parseTokenJson(json, System.currentTimeMillis());
+    assertEquals(longJwt.toString(), tok.accessToken, "20,000-char JWT parsed without StackOverflowError");
+    pass("testVeryLongJwtTokenDoesNotStackOverflow");
   }
 
   private static Path writeFakeAzScript(Path dir, String content) throws Exception {

@@ -49,12 +49,8 @@ public class AzCliAuthPlugin implements AuthenticationPlugin {
   private static final long FALLBACK_TTL_MILLIS = TimeUnit.MINUTES.toMillis(50);
   private static final long CLI_TIMEOUT_SECONDS = 30;
 
-  private static final Pattern ACCESS_TOKEN_PATTERN =
-      Pattern.compile("\"accessToken\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
   private static final Pattern EXPIRES_ON_EPOCH_PATTERN =
       Pattern.compile("\"expires_on\"\\s*:\\s*\"?(\\d+)\"?");
-  private static final Pattern EXPIRES_ON_STR_PATTERN =
-      Pattern.compile("\"expiresOn\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
 
   private static final DateTimeFormatter AZ_LOCAL_TIME_FMT =
       DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss[.SSSSSS][.SSS]");
@@ -259,13 +255,12 @@ public class AzCliAuthPlugin implements AuthenticationPlugin {
           PSQLState.CONNECTION_REJECTED);
     }
 
-    Matcher tokenMatcher = ACCESS_TOKEN_PATTERN.matcher(json);
-    if (!tokenMatcher.find()) {
+    String accessToken = extractJsonStringField(json, "accessToken");
+    if (accessToken == null) {
       throw new PSQLException(
           "Could not find `accessToken` in Azure CLI output.",
           PSQLState.CONNECTION_REJECTED);
     }
-    String accessToken = unescapeJsonString(tokenMatcher.group(1));
     if (accessToken.isEmpty()) {
       throw new PSQLException(
           "Azure CLI returned an empty `accessToken`.",
@@ -289,9 +284,9 @@ public class AzCliAuthPlugin implements AuthenticationPlugin {
       }
     }
 
-    Matcher strMatcher = EXPIRES_ON_STR_PATTERN.matcher(json);
-    if (strMatcher.find()) {
-      String raw = unescapeJsonString(strMatcher.group(1)).trim();
+    String raw = extractJsonStringField(json, "expiresOn");
+    if (raw != null) {
+      raw = raw.trim();
       try {
         return Instant.parse(raw).toEpochMilli();
       } catch (DateTimeParseException ignored) {
@@ -308,39 +303,72 @@ public class AzCliAuthPlugin implements AuthenticationPlugin {
     return nowMillis + FALLBACK_TTL_MILLIS;
   }
 
-  private static String unescapeJsonString(String value) {
-    if (value.indexOf('\\') < 0) {
-      return value;
-    }
-    StringBuilder sb = new StringBuilder(value.length());
-    for (int i = 0; i < value.length(); i++) {
-      char c = value.charAt(i);
-      if (c == '\\' && i + 1 < value.length()) {
-        char next = value.charAt(++i);
-        switch (next) {
-          case '"':
-          case '\\':
-          case '/':
-            sb.append(next);
-            break;
-          case 'n':
-            sb.append('\n');
-            break;
-          case 'r':
-            sb.append('\r');
-            break;
-          case 't':
-            sb.append('\t');
-            break;
-          default:
-            sb.append(next);
-            break;
-        }
-      } else {
-        sb.append(c);
+  /**
+   * Iterative, constant-stack JSON string field extractor.
+   * Avoids Java regex alternation-quantifier StackOverflowError on long JWT tokens.
+   */
+  static String extractJsonStringField(String json, String fieldName) {
+    String needle = "\"" + fieldName + "\"";
+    int searchFrom = 0;
+    int len = json.length();
+
+    while (searchFrom < len) {
+      int keyPos = json.indexOf(needle, searchFrom);
+      if (keyPos < 0) {
+        return null;
       }
+      int i = keyPos + needle.length();
+      while (i < len && Character.isWhitespace(json.charAt(i))) {
+        i++;
+      }
+      if (i >= len || json.charAt(i) != ':') {
+        searchFrom = keyPos + needle.length();
+        continue;
+      }
+      i++; // skip ':'
+      while (i < len && Character.isWhitespace(json.charAt(i))) {
+        i++;
+      }
+      if (i >= len || json.charAt(i) != '"') {
+        searchFrom = i;
+        continue;
+      }
+      i++; // skip opening '"'
+
+      StringBuilder sb = new StringBuilder();
+      while (i < len) {
+        char c = json.charAt(i++);
+        if (c == '"') {
+          return sb.toString();
+        }
+        if (c == '\\' && i < len) {
+          char next = json.charAt(i++);
+          switch (next) {
+            case '"':
+            case '\\':
+            case '/':
+              sb.append(next);
+              break;
+            case 'n':
+              sb.append('\n');
+              break;
+            case 'r':
+              sb.append('\r');
+              break;
+            case 't':
+              sb.append('\t');
+              break;
+            default:
+              sb.append(next);
+              break;
+          }
+        } else {
+          sb.append(c);
+        }
+      }
+      return null;
     }
-    return sb.toString();
+    return null;
   }
 
   private static Thread startDrainThread(InputStream in, ByteArrayOutputStream out) {
